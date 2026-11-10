@@ -6,8 +6,9 @@ import assert from "node:assert/strict";
 /* ---------- chrome 桩 ---------- */
 const store = {};
 const alarms = [];
-const badge = { texts: [], colors: [] };
+const badge = { texts: [], colors: [], titles: [] };
 const notifyCalls = [];
+const tabsCreated = [];
 const captured = {};
 const noop = async () => {};
 
@@ -35,10 +36,13 @@ globalThis.chrome = {
     setBadgeText: async (o) => badge.texts.push(o.text),
     setBadgeBackgroundColor: async (o) => badge.colors.push(o.color),
     setIcon: async () => {},
+    setTitle: async (o) => badge.titles.push(o.title),
   },
   notifications: {
-    create: async (opts) => notifyCalls.push(opts),
+    create: async (id, opts) => notifyCalls.push({ id, ...opts }),
+    onClicked: { addListener: (cb) => { captured.notifClick = cb; } },
   },
+  tabs: { create: async (o) => tabsCreated.push(o.url) },
   runtime: {
     onInstalled: { addListener: noop },
     onStartup: { addListener: noop },
@@ -380,4 +384,68 @@ test("providerOrder 决定徽章循环顺序", async () => {
   assert.equal(glmLine, 20);
   assert.equal(badge.texts.at(-1), "6%"); // 首位为 deepseek（显示取整）
   store.providerOrder = [];
+});
+
+test("徽章悬停标题随循环项：含供应商名与百分比", async () => {
+  glmMode = "ok"; goMode = "ok"; dsMode = "ok";
+  store.providers = {
+    glm: { enabled: true, apiKey: "glm-key", planExpiry: "" },
+    go: { enabled: true, apiKey: "go-key" },
+    deepseek: { enabled: false, apiKey: "" },
+  };
+  badge.titles = [];
+  await send({ type: "refresh" });
+  assert.deepEqual(store.badgeItems.map((i) => i.title), ["智谱 GLM 20%", "OpenCode Go 30%"]);
+  assert.equal(badge.titles.at(-1), "智谱 GLM 20%"); // 初始显示首项的标题
+});
+
+test("循环间隔 0（不循环）：仅显示第一家，不创建循环闹钟", async () => {
+  glmMode = "ok"; goMode = "ok"; dsMode = "ok";
+  store.providers = {
+    glm: { enabled: true, apiKey: "glm-key", planExpiry: "" },
+    go: { enabled: true, apiKey: "go-key" },
+    deepseek: { enabled: false, apiKey: "" },
+  };
+  store.badgeCycleSec = 0;
+  badge.texts = [];
+  await send({ type: "refresh" });
+  assert.deepEqual(store.badgeItems.map((i) => i.pct), [20, 30]);
+  assert.ok(!alarms.includes("badge-cycle")); // 不循环 → 无循环闹钟
+  assert.equal(badge.texts.at(-1), "20%"); // 固定显示第一家
+  delete store.badgeCycleSec;
+});
+
+test("无可显示项：徽章与悬停标题恢复默认", async () => {
+  store.providers = {
+    glm: { enabled: false, apiKey: "" },
+    go: { enabled: false, apiKey: "" },
+    deepseek: { enabled: false, apiKey: "" },
+  };
+  badge.titles = [];
+  await send({ type: "refresh" });
+  assert.equal(badge.titles.at(-1), "AI Coding Gauge");
+});
+
+test("点击告警通知：按通知 id 中的供应商跳转官方面板", async () => {
+  glmMode = "ok"; goMode = "ok"; dsMode = "ok";
+  store.providers = {
+    glm: { enabled: true, apiKey: "glm-key", planExpiry: "" },
+    go: { enabled: false, apiKey: "" },
+    deepseek: { enabled: false, apiKey: "" },
+  };
+  store.notify = true;
+  store.notifyCool = {};
+  notifyCalls.length = 0;
+  tabsCreated.length = 0;
+  glmH5Pct = 97;
+  await send({ type: "refresh" });
+  assert.equal(notifyCalls.length, 1);
+  assert.match(notifyCalls[0].id, /^aig-notify-glm\.h5-/);
+  await captured.notifClick(notifyCalls[0].id);
+  assert.deepEqual(tabsCreated, ["https://open.bigmodel.cn/"]);
+  // 非本扩展前缀的通知 id：不跳转
+  await captured.notifClick("some-other-notification");
+  assert.equal(tabsCreated.length, 1);
+  glmH5Pct = null;
+  store.notify = false;
 });

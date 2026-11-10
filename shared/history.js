@@ -21,6 +21,28 @@ export function lastDays(arr, n = TREND_DAYS) {
 }
 
 /**
+ * 合并两份历史 {prov: {key: [{d, p}]}}：extra 的条目逐条按 upsertDay 语义并入 base（同日覆盖、升序、MAX_DAYS 封顶）。
+ * rawProviders 中的供应商按原始数值合并（余额型存「分」，不做 0–100 钳制），其余按百分比口径钳制。
+ * 返回新对象，不修改入参。
+ */
+export function mergeHistory(base, extra, { rawProviders = [] } = {}) {
+  const out = base && typeof base === "object" ? structuredClone(base) : {};
+  for (const [prov, keys] of Object.entries(extra && typeof extra === "object" ? extra : {})) {
+    if (!keys || typeof keys !== "object") continue;
+    out[prov] = out[prov] && typeof out[prov] === "object" ? out[prov] : {};
+    for (const [key, arr] of Object.entries(keys)) {
+      if (!Array.isArray(arr)) continue;
+      let merged = Array.isArray(out[prov][key]) ? out[prov][key] : [];
+      for (const e of arr) {
+        if (e && typeof e.d === "string") merged = upsertDay(merged, e.d, e.p, { raw: rawProviders.includes(prov) });
+      }
+      out[prov][key] = merged;
+    }
+  }
+  return out;
+}
+
+/**
  * 趋势文案数据（方案 A）：近 N 日日均 X% · 今日 Y%；仅 1 天时 avg 为 null（调用方显示「今日 X%（首日记录）」）。
  * 无数据返回 null，调用方整行隐藏。pct 均为已取整数值。
  */

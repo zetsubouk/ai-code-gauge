@@ -39,7 +39,45 @@ export function validateSettingsImport(data) {
       ? s.providerOrder.filter((id) => ["glm", "go", "deepseek"].includes(id))
       : [],
     refreshMin: clampNum(s.refreshMin, 10, 1, 30),
-    badgeCycleSec: clampNum(s.badgeCycleSec, 10, 5, 60),
+    // 0 = 不循环（仅显示第一家）；其余钳制到下拉框可选区间
+    badgeCycleSec: Number(s.badgeCycleSec) === 0 ? 0 : clampNum(s.badgeCycleSec, 10, 5, 60),
     notify: s.notify === true,
+  };
+}
+
+/**
+ * 配置文件中历史数据部分的校验（schemaVersion 1 起携带）：把任意 JSON 规整为
+ * {history: {prov: {key: [{d, p}]}}} 与 {balanceLedger: {prov: {day, start}}}；
+ * 剔除非法/不完整条目，无历史数据时两个字段均为 null。
+ */
+export function validateHistoryImport(data) {
+  const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const h = data && typeof data.history === "object" && data.history ? data.history : {};
+  const history = {};
+  for (const [prov, keys] of Object.entries(h)) {
+    if (!keys || typeof keys !== "object") continue;
+    const keyOut = {};
+    for (const [key, arr] of Object.entries(keys)) {
+      if (!Array.isArray(arr)) continue;
+      const clean = arr
+        .filter((e) => e && typeof e.d === "string" && DAY_RE.test(e.d) && Number.isFinite(Number(e.p)))
+        .map((e) => ({ d: e.d, p: Math.round(Number(e.p)) }));
+      if (clean.length) keyOut[key] = clean;
+    }
+    if (Object.keys(keyOut).length) history[prov] = keyOut;
+  }
+
+  const led = data && typeof data.balanceLedger === "object" && data.balanceLedger ? data.balanceLedger : {};
+  const balanceLedger = {};
+  for (const [prov, entry] of Object.entries(led)) {
+    if (entry && typeof entry === "object" && typeof entry.day === "string" && DAY_RE.test(entry.day)
+      && Number.isFinite(Number(entry.start))) {
+      balanceLedger[prov] = { day: entry.day, start: Number(entry.start) };
+    }
+  }
+
+  return {
+    history: Object.keys(history).length ? history : null,
+    balanceLedger: Object.keys(balanceLedger).length ? balanceLedger : null,
   };
 }

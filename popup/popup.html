@@ -35,9 +35,12 @@
         <h1>AI Coding Gauge</h1>
         <p>Coding Plan 用量监控 · 配置供应商</p>
       </div>
+      <button id="btn-back" type="button" class="icon-btn" title="返回面板（不保存）" aria-label="返回面板（不保存）">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
+      </button>
     </div>
     <div class="setup-body">
-      <p class="prov-order-hint">面板分栏与图标循环按以下顺序排列，用 <b>↑ ↓</b> 调整</p>
+      <p class="prov-order-hint">面板分栏与图标循环按以下顺序排列，用 <b>↑ ↓</b> 调整，保存后生效</p>
       <div id="prov-list">
         <!-- GLM -->
         <div class="prov-block" data-prov="glm">
@@ -52,10 +55,13 @@
             </div>
           </div>
           <div id="glm-fields" class="prov-fields">
-            <label class="field">
+            <div class="field">
               <span>API Key</span>
-              <input id="f-glm-key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴智谱 API Key" />
-            </label>
+              <div class="key-row">
+                <input id="f-glm-key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴智谱 API Key" aria-label="智谱 API Key" />
+                <button type="button" class="eye-btn" data-target="f-glm-key" title="显示 / 隐藏" aria-label="显示或隐藏智谱 API Key" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+              </div>
+            </div>
             <label class="field">
               <span>套餐到期日期（选填）</span>
               <input id="f-glm-expiry" type="date" />
@@ -76,10 +82,13 @@
             </div>
           </div>
           <div id="go-fields" class="prov-fields">
-            <label class="field">
+            <div class="field">
               <span>API Key</span>
-              <input id="f-go-key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 OpenCode Go API Key" />
-            </label>
+              <div class="key-row">
+                <input id="f-go-key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 OpenCode Go API Key" aria-label="OpenCode Go API Key" />
+                <button type="button" class="eye-btn" data-target="f-go-key" title="显示 / 隐藏" aria-label="显示或隐藏 OpenCode Go API Key" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -96,10 +105,13 @@
             </div>
           </div>
           <div id="ds-fields" class="prov-fields">
-            <label class="field">
+            <div class="field">
               <span>API Key</span>
-              <input id="f-ds-key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 DeepSeek API Key" />
-            </label>
+              <div class="key-row">
+                <input id="f-ds-key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 DeepSeek API Key" aria-label="DeepSeek API Key" />
+                <button type="button" class="eye-btn" data-target="f-ds-key" title="显示 / 隐藏" aria-label="显示或隐藏 DeepSeek API Key" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -115,8 +127,9 @@
         </select>
       </label>
       <label class="field">
-        <span>图标百分比循环切换间隔（双供应商时）</span>
+        <span>图标百分比循环切换间隔（启用多家时）</span>
         <select id="f-cycle">
+          <option value="0">不循环（仅显示第一家）</option>
           <option value="5">5 秒</option>
           <option value="10" selected>10 秒</option>
           <option value="15">15 秒</option>

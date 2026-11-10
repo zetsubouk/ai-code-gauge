@@ -12,7 +12,7 @@ test("describeLimit：unit/number 组合映射", () => {
   assert.equal(describeLimit({ type: "OTHER", unit: 3, number: 5 }), "其他额度");
 });
 
-test("classifyWindow：h5/weekly/other 归类（每月额度归 other，由 MCP 区展示）", () => {
+test("classifyWindow：h5/weekly/other 归类（每月积分额度归 other，由弹窗按积分卡片展示）", () => {
   assert.equal(classifyWindow({ type: "CREDIT_LIMIT", unit: 3, number: 5 }), "h5");
   assert.equal(classifyWindow({ type: "CREDIT_LIMIT", unit: 6, number: 1 }), "weekly");
   assert.equal(classifyWindow({ type: "CREDIT_LIMIT", unit: 6, number: 7 }), "weekly");

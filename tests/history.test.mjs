@@ -1,7 +1,7 @@
 // shared/history.js 每日快照存储测试
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { upsertDay, lastDays, describeTrend, MAX_DAYS, TREND_DAYS } from "../shared/history.js";
+import { upsertDay, lastDays, describeTrend, mergeHistory, MAX_DAYS, TREND_DAYS } from "../shared/history.js";
 
 test("upsertDay：新日期追加，旧顺序保持升序", () => {
   let arr = upsertDay([], "2026-09-01", 10);
@@ -77,4 +77,30 @@ test("describeTrend：超过 7 天只按最近 7 天计算", () => {
   assert.equal(t.days, 7);
   assert.equal(t.today, 80);
   assert.equal(t.avg, Math.round((20 + 30 + 40 + 50 + 60 + 70 + 80) / 7)); // 50
+});
+
+test("mergeHistory：extra 按天并入 base，同日以 extra 覆盖，百分比口径钳制", () => {
+  const base = { glm: { h5: [{ d: "2026-09-01", p: 10 }, { d: "2026-09-02", p: 20 }] } };
+  const merged = mergeHistory(base, { glm: { h5: [{ d: "2026-09-02", p: 999 }, { d: "2026-09-03", p: 30 }] } });
+  assert.deepEqual(merged.glm.h5, [
+    { d: "2026-09-01", p: 10 },
+    { d: "2026-09-02", p: 100 }, // 同日 extra 覆盖，钳制 0–100
+    { d: "2026-09-03", p: 30 },
+  ]);
+  assert.equal(base.glm.h5.length, 2); // 不修改入参
+});
+
+test("mergeHistory：余额型供应商按 raw 合并（保留「分」为单位精度）", () => {
+  const merged = mergeHistory(
+    { deepseek: { balance: [{ d: "2026-09-07", p: 6000 }] } },
+    { deepseek: { balance: [{ d: "2026-09-08", p: 5621 }] } },
+    { rawProviders: ["deepseek"] },
+  );
+  assert.deepEqual(merged.deepseek.balance, [{ d: "2026-09-07", p: 6000 }, { d: "2026-09-08", p: 5621 }]);
+});
+
+test("mergeHistory：非法入参安全兜底", () => {
+  assert.deepEqual(mergeHistory(null, null), {});
+  assert.deepEqual(mergeHistory({ glm: { h5: [{ d: "2026-09-01", p: 10 }] } }, { glm: { h5: "junk" } }).glm.h5,
+    [{ d: "2026-09-01", p: 10 }]);
 });

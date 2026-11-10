@@ -1,7 +1,7 @@
 // shared/io.js 设置导入校验测试
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { validateSettingsImport } from "../shared/io.js";
+import { validateSettingsImport, validateHistoryImport } from "../shared/io.js";
 
 test("完整合法配置：原样规整通过", () => {
   const s = validateSettingsImport({
@@ -72,4 +72,26 @@ test("apiKey 非字符串时归空", () => {
   });
   assert.equal(s.providers.glm.apiKey, "");
   assert.equal(s.providers.go.apiKey, "");
+});
+
+test("badgeCycleSec=0（不循环）原样保留；其余照旧钳制", () => {
+  assert.equal(validateSettingsImport({ settings: { providers: {}, badgeCycleSec: 0 } }).badgeCycleSec, 0);
+  assert.equal(validateSettingsImport({ settings: { providers: {}, badgeCycleSec: 3 } }).badgeCycleSec, 5); // 钳到下限
+});
+
+test("validateHistoryImport：规整合法条目、剔除非法、无数据返回 null", () => {
+  const r = validateHistoryImport({
+    history: {
+      glm: { h5: [{ d: "2026-09-01", p: "12" }, { d: "bad", p: 5 }, { d: "2026-09-02", p: 20.4 }], weekly: "junk" },
+      go: null,
+    },
+    balanceLedger: { deepseek: { day: "2026-09-08", start: "56.21" }, junk: 42 },
+  });
+  assert.deepEqual(r.history.glm.h5, [{ d: "2026-09-01", p: 12 }, { d: "2026-09-02", p: 20 }]);
+  assert.equal(r.history.glm.weekly, undefined);
+  assert.equal(r.history.go, undefined);
+  assert.deepEqual(r.balanceLedger, { deepseek: { day: "2026-09-08", start: 56.21 } });
+
+  assert.deepEqual(validateHistoryImport({}), { history: null, balanceLedger: null });
+  assert.deepEqual(validateHistoryImport(null), { history: null, balanceLedger: null });
 });

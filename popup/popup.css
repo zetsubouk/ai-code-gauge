@@ -2,6 +2,8 @@
 
 :root {
   /* v2：panel/panel-2/track 微调亮度，拉开面板与卡片的层次 */
+  /* 声明深色配色方案：原生控件（日期/下拉/滚动条）随主题适配，不再出现白底控件 */
+  color-scheme: dark;
   --bg: #0c0f15;
   --panel: #151b28;
   --panel-2: #1c2334;
@@ -38,6 +40,14 @@ body.wide { width: 560px; }
   padding: 16px 18px;
   background: linear-gradient(135deg, #26337f 0%, #3a35a8 50%, #5b3fc6 100%);
 }
+/* 设置页头部的「返回面板（不保存）」按钮：浅色透底适配渐变头部 */
+.setup-head .icon-btn {
+  margin-left: auto;
+  border-color: rgba(255,255,255,.28);
+  background: rgba(255,255,255,.12);
+  color: rgba(255,255,255,.85);
+}
+.setup-head .icon-btn:hover { color: #fff; border-color: rgba(255,255,255,.55); }
 .setup-title h1 { font-size: 16px; color: #fff; letter-spacing: .01em; }
 .setup-title p { font-size: 12px; color: rgba(255,255,255,.78); margin-top: 2px; }
 .setup-body { padding: 16px 18px 14px; background: var(--panel); }
@@ -51,6 +61,18 @@ body.wide { width: 560px; }
 }
 .field input:focus, .field select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(91,119,255,.18); }
 .field input[disabled] { color: var(--muted); }
+/* API Key 输入行：输入框 + 明文切换（眼睛）按钮 */
+.key-row { display: flex; gap: 6px; }
+.key-row input[type="password"] { width: auto; flex: 1; min-width: 0; }
+.eye-btn {
+  width: 38px; flex: none; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel-2); color: var(--muted); cursor: pointer;
+  display: grid; place-items: center;
+  transition: color .15s, border-color .15s;
+}
+.eye-btn:hover { color: var(--text); border-color: var(--accent); }
+.eye-btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.eye-btn svg { display: block; }
 button.primary {
   width: 100%; padding: 10px; border: 0; border-radius: 8px;
   background: linear-gradient(90deg, var(--accent), var(--accent-2));
@@ -274,6 +296,7 @@ body.wide .panes { grid-template-columns: 1fr 1fr; }
 /* 键盘操作：清晰焦点环（置于 .field input:focus 之后以覆盖其 outline:none） */
 .icon-btn:focus-visible,
 .link-btn:focus-visible,
+.eye-btn:focus-visible,
 button.primary:focus-visible,
 .move-btn:focus-visible,
 .field input:focus-visible,

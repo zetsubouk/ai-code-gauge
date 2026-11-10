@@ -2,10 +2,10 @@
 // 每次打开强刷；错误显式暴露。
 
 import { nf, fmtTime, fmtRemain, pctColor, pctState, clampPct, daysLeft, fmtDate } from "../shared/format.js";
-import { LEVEL_NAMES, classifyWindow, THRESHOLDS } from "../shared/constants.js";
+import { LEVEL_NAMES, classifyWindow, isCreditLimit, THRESHOLDS } from "../shared/constants.js";
 import { PROVIDER_MAP, orderedProviders, spanTargetId } from "../shared/providers.js";
-import { lastDays, describeTrend } from "../shared/history.js";
-import { validateSettingsImport } from "../shared/io.js";
+import { lastDays, describeTrend, mergeHistory } from "../shared/history.js";
+import { validateSettingsImport, validateHistoryImport } from "../shared/io.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -22,13 +22,16 @@ const els = {
   glmStale: $("glm-stale"), goStale: $("go-stale"), dsStale: $("ds-stale"),
   limits: $("limits"), mcp: $("mcp-wrap"), goLimits: $("go-limits"),
   dsCards: $("ds-cards"), dsState: $("ds-state"),
-  btnSettings: $("btn-settings"), btnRefresh: $("btn-refresh"),
+  btnSettings: $("btn-settings"), btnRefresh: $("btn-refresh"), btnBack: $("btn-back"),
   glmOpen: $("btn-glm-open"), goOpen: $("btn-go-open"), dsOpen: $("btn-ds-open"),
   footRefresh: $("foot-refresh"),
 };
 
-// 面板顺序由设置 providerOrder 决定（分栏排列与徽章循环同源）
+// 面板顺序由设置 providerOrder 决定（分栏排列与徽章循环同源）；
+// 设置页 ↑↓ 的调整先暂存于内存（stagedOrder），点「保存并查询」才落盘生效，返回面板或重进设置即丢弃
+let stagedOrder = null;
 async function getOrder() {
+  if (stagedOrder) return stagedOrder.slice();
   const { providerOrder } = await chrome.storage.local.get(["providerOrder"]);
   return orderedProviders(providerOrder).map((p) => p.id);
 }
@@ -138,7 +141,7 @@ function buildCard({ name, pct, value = null, money = false, metaSegs, resetText
     trendEl.setAttribute("aria-hidden", "true");
     trendEl.innerHTML = ACTIVITY_SVG; // 静态图标常量
     const text = document.createElement("span");
-    const unitText = (v) => (trend.money ? `¥${(v / 100).toFixed(2)}` : `${v}%`);
+    const unitText = (v) => (trend.money ? `${trend.symbol || "¥"}${(v / 100).toFixed(2)}` : `${v}%`);
     const colorPct = trend.money ? trend.colorPct : trend.today;
     if (trend.avg === null) {
       text.append("今日 ");
@@ -192,11 +195,10 @@ function goBar(w, trend) {
   return buildCard({ name: w.name, pct, metaSegs, resetText, trend: describeTrend(trend) });
 }
 
-/* ---------- MCP ---------- */
-function renderMcp(limits, container) {
+/* ---------- 按次明细（MCP 等）：仅接收非积分型条目（调用次数），单位固定「次」 ---------- */
+function renderMcp(items, container) {
   container.textContent = "";
-  const others = limits.filter((l) => classifyWindow(l) === "other");
-  for (const o of others) {
+  for (const o of items) {
     const pct = clampPct(o.percentage);
     const total = Number(o.usage || 0);
     const row = document.createElement("div");
@@ -216,7 +218,10 @@ function renderMcp(limits, container) {
 }
 
 /* ---------- DeepSeek（余额型面板） ---------- */
-const fmtMoney = (n) => `¥${Number(n).toFixed(2)}`;
+// 货币符号随接口返回的 currency 显示（CNY ¥ / USD $，其他币种前缀 ISO 代码），不硬编码 ¥
+const MONEY_SYMBOLS = { CNY: "¥", USD: "$" };
+const moneySymbol = (cur) => MONEY_SYMBOLS[cur] || `${cur} `;
+const fmtMoney = (n, symbol = "¥") => `${symbol}${Number(n).toFixed(2)}`;
 const fmtDays = (n) => (n < 1 ? "不足 1" : n >= 99 ? "99+" : String(Math.round(n)));
 
 // 近 7 日余额序列（单位分）→ 相邻记录日的日消耗（余额下降差值，充值日照跳过）
@@ -238,6 +243,7 @@ function renderDs(ds, histDs) {
     return;
   }
 
+  const symbol = moneySymbol(ds.currency); // 货币符号随接口返回的币种，非人民币账户不再误显 ¥
   const days = lastDays(histDs && histDs.balance, 7); // 余额序列，单位分
   const spends = dailySpends(days); // 日消耗序列，单位分
   const avgDailyCents = spends.length ? spends.reduce((a, b) => a + b, 0) / spends.length : null;
@@ -248,18 +254,18 @@ function renderDs(ds, histDs) {
   // 卡 1：账户余额（进度条为赠金占比，纯构成展示）
   els.dsCards.appendChild(buildCard({
     name: "账户余额", pct: ds.total > 0 ? clampPct((ds.granted / ds.total) * 100) : 0,
-    value: fmtMoney(ds.total), money: true,
-    metaSegs: [metaSeg("充值 ", fmtMoney(ds.toppedUp)), metaSeg("赠金 ", fmtMoney(ds.granted))],
+    value: fmtMoney(ds.total, symbol), money: true,
+    metaSegs: [metaSeg("充值 ", fmtMoney(ds.toppedUp, symbol)), metaSeg("赠金 ", fmtMoney(ds.granted, symbol))],
     resetText: "按量付费 · 无重置周期 · 优先扣赠金",
   }));
 
   // 卡 2：今日消耗（占今日起点比例驱动阈值色；可用天数按近 7 日日均推算）
   const spendPct = clampPct((spent / dayStart) * 100);
   const metaSegs = [metaSeg("占今日起点 ", `${Math.round(spendPct)}%`)];
-  if (avgDaily !== null) metaSegs.push(metaSeg("近 7 日日均 ", fmtMoney(avgDaily)));
+  if (avgDaily !== null) metaSegs.push(metaSeg("近 7 日日均 ", fmtMoney(avgDaily, symbol)));
   els.dsCards.appendChild(buildCard({
     name: "今日消耗", pct: spendPct,
-    value: fmtMoney(spent), money: true, metaSegs,
+    value: fmtMoney(spent, symbol), money: true, metaSegs,
     resetText: avgDaily && avgDaily > 0
       ? `按日均推算可用 ${fmtDays(ds.total / avgDaily)} 天`
       : "积累几日数据后推算可用天数",
@@ -269,6 +275,7 @@ function renderDs(ds, histDs) {
           avg: avgDailyCents === null ? null : Math.round(avgDailyCents),
           today: Math.round(spent * 100),
           money: true,
+          symbol, // 趋势行金额的货币符号与卡片一致
           colorPct: spendPct, // 金额行的变色基准：今日消耗占起点比（与进度条同口径）
         }
       : null,
@@ -380,9 +387,13 @@ function render(payload, history, order) {
       const weekly = limits.find((l) => classifyWindow(l) === "weekly");
       if (h5) els.limits.appendChild(limitBar(h5, "5 小时", lastDays(histGlm.h5)));
       if (weekly) els.limits.appendChild(limitBar(weekly, "每周", lastDays(histGlm.weekly)));
-      const leftover = limits.filter((l) => classifyWindow(l) === "other");
-      if (leftover.length && !h5 && !weekly) els.limits.appendChild(limitBar(leftover[0], leftover[0].name || "额度"));
-      renderMcp(leftover || [], els.mcp);
+      // 其余窗口按类型分流：积分型（CREDIT_LIMIT，含未来的月度积分窗口）一律进度条卡片，
+      // 非积分型（MCP 调用次数等）走按次明细行——避免积分额度被误标为「次」或同一额度重复渲染
+      const others = limits.filter((l) => classifyWindow(l) === "other");
+      for (const l of others.filter(isCreditLimit)) {
+        els.limits.appendChild(limitBar(l, l.name || "额度"));
+      }
+      renderMcp(others.filter((l) => !isCreditLimit(l)), els.mcp);
     }
   }
 
@@ -427,7 +438,7 @@ async function doRefresh() {
   } finally { setRefreshBusy(false); }
 }
 
-function showSetup() { els.panel.hidden = true; els.setup.hidden = false; }
+function showSetup() { stagedOrder = null; els.panel.hidden = true; els.setup.hidden = false; }
 function showPanel() { els.setup.hidden = true; els.panel.hidden = false; }
 
 function syncFieldsVisibility() {
@@ -445,14 +456,14 @@ async function syncProvListOrder() {
   }
 }
 
-// ↑↓ 移动：仅重排 DOM 与待保存顺序，保存后生效
+// ↑↓ 移动：仅重排 DOM 与暂存顺序，点「保存并查询」落盘生效；返回面板或重进设置即丢弃
 async function moveProvider(id, dir) {
   const order = await getOrder();
   const i = order.indexOf(id);
   const j = i + dir;
   if (i < 0 || j < 0 || j >= order.length) return;
   [order[i], order[j]] = [order[j], order[i]];
-  await chrome.storage.local.set({ providerOrder: order });
+  stagedOrder = order;
   await syncProvListOrder();
 }
 
@@ -467,7 +478,8 @@ function fillSettings(got) {
   els.dsKey.value = ds.apiKey || "";
   syncFieldsVisibility();
   els.fRefresh.value = String(got.refreshMin || 10);
-  els.fCycle.value = String(got.badgeCycleSec || 10);
+  const cyc = Number(got.badgeCycleSec);
+  els.fCycle.value = String(cyc === 0 ? 0 : (cyc >= 5 && cyc <= 60 ? cyc : 10)); // 0 = 不循环（仅显示第一家）
   els.fNotify.checked = got.notify === true;
 }
 
@@ -493,6 +505,27 @@ els.goOn.addEventListener("change", syncFieldsVisibility);
 els.dsOn.addEventListener("change", syncFieldsVisibility);
 els.btnRefresh.addEventListener("click", doRefresh);
 els.btnSettings.addEventListener("click", showSetup);
+els.btnBack.addEventListener("click", async () => {
+  // 返回面板：丢弃未保存的修改（含排序暂存），表单回填为已保存值
+  stagedOrder = null;
+  fillSettings(await chrome.storage.local.get(["providers", "refreshMin", "badgeCycleSec", "notify"]));
+  await syncProvListOrder();
+  showPanel();
+});
+
+// API Key 明文切换：眼睛按钮在 password/text 间切换并同步图标（静态 SVG 常量，同 CLOCK_SVG 模式）
+const EYE_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+els.setup.addEventListener("click", (e) => {
+  const btn = e.target.closest(".eye-btn");
+  if (!btn) return;
+  const input = document.getElementById(btn.dataset.target);
+  if (!input) return;
+  const reveal = input.type === "password";
+  input.type = reveal ? "text" : "password";
+  btn.innerHTML = reveal ? EYE_OFF_SVG : EYE_SVG; // 明文态显示「隐藏」图标
+  btn.setAttribute("aria-pressed", reveal ? "true" : "false");
+});
 els.glmOpen.addEventListener("click", () => chrome.tabs.create({ url: PROVIDER_MAP.glm.officialUrl }));
 els.goOpen.addEventListener("click", () => chrome.tabs.create({ url: PROVIDER_MAP.go.officialUrl }));
 els.dsOpen.addEventListener("click", () => chrome.tabs.create({ url: PROVIDER_MAP.deepseek.officialUrl }));
@@ -524,9 +557,11 @@ els.btnSave.addEventListener("click", async () => {
     show("GLM 到期日期格式应为 YYYY-MM-DD。", false); return;
   }
   const refreshMin = Number(els.fRefresh.value) || 10;
-  const badgeCycleSec = Number(els.fCycle.value) || 10;
+  const rawCycle = Number(els.fCycle.value);
+  const badgeCycleSec = rawCycle === 0 ? 0 : (rawCycle || 10); // 0 = 不循环（仅显示第一家）
   const notify = els.fNotify.checked;
   await chrome.storage.local.set({ providers, providerOrder: order, refreshMin, badgeCycleSec, notify });
+  stagedOrder = null; // 排序随保存落盘，清空暂存
   show("已保存，正在查询…", true);
   try {
     const resp = await chrome.runtime.sendMessage({ type: "settingsChanged" });
@@ -554,11 +589,12 @@ function show(msg, ok) {
 /* ---------- 配置导出/导入 ---------- */
 async function doExport() {
   try {
-    const got = await chrome.storage.local.get(["providers", "providerOrder", "refreshMin", "badgeCycleSec", "notify"]);
+    const got = await chrome.storage.local.get(["providers", "providerOrder", "refreshMin", "badgeCycleSec", "notify", "history", "balanceLedger"]);
     const prov = got.providers || {};
     const includeKeys = els.fExportKeys.checked;
     const data = {
       app: "ai-code-gauge",
+      schemaVersion: 1, // 配置文件结构版本，未来结构变更以此判断兼容
       exportedAt: new Date().toISOString(),
       settings: {
         providers: {
@@ -578,9 +614,12 @@ async function doExport() {
         },
         providerOrder: await getOrder(),
         refreshMin: got.refreshMin || 10,
-        badgeCycleSec: got.badgeCycleSec || 10,
+        badgeCycleSec: Number(got.badgeCycleSec) === 0 ? 0 : (got.badgeCycleSec || 10),
         notify: got.notify === true,
       },
+      // 用量历史与余额账本不含密钥，一并导出便于换机迁移趋势数据（无数据时 JSON.stringify 丢弃 undefined）
+      history: got.history,
+      balanceLedger: got.balanceLedger,
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -600,7 +639,9 @@ async function doImport() {
   els.fImport.value = ""; // 允许重复选择同一文件
   if (!file) return;
   try {
-    const s = validateSettingsImport(JSON.parse(await file.text()));
+    const parsed = JSON.parse(await file.text());
+    const s = validateSettingsImport(parsed);
+    const hist = validateHistoryImport(parsed); // schemaVersion 1 起可携带历史/账本；旧配置文件无此段，返回 null
     // 空 apiKey 视为「保留现有密钥」
     const cur = (await chrome.storage.local.get(["providers"])).providers || {};
     const providers = {
@@ -625,9 +666,17 @@ async function doImport() {
       badgeCycleSec: s.badgeCycleSec,
       notify: s.notify,
     });
+    stagedOrder = null; // 导入的排序已落盘，丢弃设置页未保存的暂存
+    // 历史合并：导入条目按天并入本地（同日以导入为准），余额账本以本地优先
+    if (hist.history || hist.balanceLedger) {
+      const stored = await chrome.storage.local.get(["history", "balanceLedger"]);
+      const history = hist.history ? mergeHistory(stored.history, hist.history, { rawProviders: ["deepseek"] }) : stored.history;
+      const balanceLedger = { ...(hist.balanceLedger || {}), ...(stored.balanceLedger || {}) };
+      await chrome.storage.local.set({ history, balanceLedger });
+    }
     fillSettings(await chrome.storage.local.get(["providers", "refreshMin", "badgeCycleSec", "notify"]));
     await syncProvListOrder();
-    show("已导入，正在查询…", true);
+    show(hist.history || hist.balanceLedger ? "已导入（含历史数据），正在查询…" : "已导入，正在查询…", true);
     const resp = await chrome.runtime.sendMessage({ type: "settingsChanged" });
     if (resp && resp.data) {
       const { history } = await chrome.storage.local.get(["history"]);

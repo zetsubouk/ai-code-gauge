@@ -17,10 +17,15 @@ export const LEVEL_NAMES = {
 // 用量状态阈值（全局唯一口径）：>= bad 红、>= warn 黄，颜色与状态类都由此推导
 export const THRESHOLDS = { warn: 80, bad: 95 };
 
+/** 积分型额度窗口（CREDIT_LIMIT）：走进度条卡片展示；非积分型（如 MCP 调用次数）走按次明细行 */
+export function isCreditLimit(limit) {
+  return limit.type === "CREDIT_LIMIT";
+}
+
 /** 额度窗口归类：h5 | weekly | other（弹窗与后台共用，避免各处魔数漂移） */
 export function classifyWindow(limit) {
-  if (limit.type === "CREDIT_LIMIT" && limit.unit === 3 && limit.number === 5) return "h5";
-  if (limit.type === "CREDIT_LIMIT" && limit.unit === 6 && (limit.number === 1 || limit.number === 7)) return "weekly";
+  if (isCreditLimit(limit) && limit.unit === 3 && limit.number === 5) return "h5";
+  if (isCreditLimit(limit) && limit.unit === 6 && (limit.number === 1 || limit.number === 7)) return "weekly";
   return "other";
 }
 
@@ -32,14 +37,14 @@ export function headlineLimit(limits) {
   const arr = Array.isArray(limits) ? limits : [];
   return arr.find((l) => classifyWindow(l) === "h5")
     || arr.find((l) => classifyWindow(l) === "weekly")
-    || arr.find((l) => l.type === "CREDIT_LIMIT")
+    || arr.find(isCreditLimit)
     || null;
 }
 
 // 保留知名的额度窗口识别（unit/number 组合）
 // unit=3 小时、unit=6 天（按 nextResetTime 升序排序更可靠，这里仅作兜底）
 export function describeLimit(limit) {
-  if (limit.type !== "CREDIT_LIMIT") return "其他额度";
+  if (!isCreditLimit(limit)) return "其他额度";
   if (limit.unit === 3 && limit.number === 5) return "5小时额度";
   if (limit.unit === 6 && limit.number === 1) return "每周额度";
   if (limit.unit === 6 && limit.number === 7) return "每周额度";

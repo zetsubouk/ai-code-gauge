@@ -2,7 +2,7 @@
 // 供应商差异全部收敛在 shared/providers.js 注册表，这里只保留通用的刷新/降级/历史/提醒循环。
 // 密钥只存本机 chrome.storage.local，仅用于向各供应商官方接口鉴权。
 
-import { PROVIDERS, orderedProviders } from "../shared/providers.js";
+import { PROVIDERS, PROVIDER_MAP, orderedProviders } from "../shared/providers.js";
 import { pctColor, badgeText, fmtDate } from "../shared/format.js";
 import { upsertDay } from "../shared/history.js";
 
@@ -24,8 +24,9 @@ async function getSettings() {
   }
   const providers = {};
   for (const p of PROVIDERS) providers[p.id] = { ...p.defaults, ...(stored[p.id] || {}) };
-  // 与设置下拉框、README 口径一致：仅接受 5–60 秒
-  const badgeCycleSec = Math.max(5, Math.min(60, Number(got.badgeCycleSec) || DEFAULTS.badgeCycleSec));
+  // 与设置下拉框、README 口径一致：0 = 不循环（仅显示第一家），其余仅接受 5–60 秒
+  const rawCycle = Number(got.badgeCycleSec);
+  const badgeCycleSec = rawCycle === 0 ? 0 : Math.max(5, Math.min(60, rawCycle || DEFAULTS.badgeCycleSec));
   return {
     refreshMin: Number(got.refreshMin) || DEFAULTS.refreshMin,
     badgeCycleSec,
@@ -35,7 +36,9 @@ async function getSettings() {
   };
 }
 
-/* ---------- 徽章：单行大字号；双供应商循环切换 ---------- */
+/* ---------- 徽章：单行大字号；多家启用时循环切换 ---------- */
+const DEFAULT_TITLE = "AI Coding Gauge"; // 与 manifest.default_title 一致
+
 async function restoreBrandIcon() {
   // MV3：setIcon({path}) 相对 service worker 目录解析，SW 在 background/ 下，需 ../icons/...
   await chrome.action.setIcon({
@@ -46,11 +49,14 @@ async function restoreBrandIcon() {
 async function setBadgeItem(item) {
   await chrome.action.setBadgeBackgroundColor({ color: pctColor(item.pct) });
   await chrome.action.setBadgeText({ text: badgeText(item.pct) });
+  // 悬停标题同步当前供应商，循环切换时可辨识显示的是哪家
+  if (item.title) await chrome.action.setTitle({ title: item.title }).catch(() => {});
 }
 
 async function clearBadge() {
   await chrome.action.setBadgeText({ text: "" });
   await chrome.action.setBadgeBackgroundColor({ color: "#2E7D32" });
+  await chrome.action.setTitle({ title: DEFAULT_TITLE }).catch(() => {});
 }
 
 let cycleTimer = null;
@@ -70,11 +76,12 @@ async function cycleOnce() {
   await chrome.storage.local.set({ badgeIdx: idx });
 }
 
-// interval 主驱动：SW 存活时按用户秒数轮换；闹钟（Chrome 最小周期 30s）仅作 SW 挂起后的冷启动保底（见 onAlarm）
+// interval 主驱动：SW 存活时按用户秒数轮换；sec=0 表示不循环（仅显示第一家）。
+// 闹钟（Chrome 最小周期 30s）仅作 SW 挂起后的冷启动保底（见 onAlarm）
 async function startBadgeCycling(items, sec) {
   await chrome.storage.local.set({ badgeItems: items, badgeIdx: 0 });
   clearCycleTimer();
-  if (items.length <= 1) {
+  if (items.length <= 1 || !sec) {
     await chrome.alarms.clear("badge-cycle");
     return;
   }
@@ -86,7 +93,7 @@ async function restartCycleTimer() {
   clearCycleTimer();
   const { badgeCycleSec } = await getSettings();
   const got = await chrome.storage.local.get(["badgeItems"]);
-  if ((got.badgeItems || []).length > 1) cycleTimer = setInterval(cycleOnce, badgeCycleSec * 1000);
+  if (badgeCycleSec > 0 && (got.badgeItems || []).length > 1) cycleTimer = setInterval(cycleOnce, badgeCycleSec * 1000);
 }
 
 // lines = [{provider, pct}] 按注册表顺序（GLM→Go）
@@ -98,7 +105,11 @@ async function setActionIndicator(lines) {
     await chrome.alarms.clear("badge-cycle");
     return;
   }
-  const items = lines.map((l) => ({ pct: l.pct }));
+  // 悬停标题带供应商名，循环切换时可辨识当前显示的是哪家
+  const items = lines.map((l) => ({
+    pct: l.pct,
+    title: PROVIDER_MAP[l.provider] ? `${PROVIDER_MAP[l.provider].name} ${badgeText(l.pct)}` : DEFAULT_TITLE,
+  }));
   const { badgeCycleSec } = await getSettings();
   await startBadgeCycling(items, badgeCycleSec);
   await setBadgeItem(items[0]);
@@ -124,8 +135,10 @@ async function recordHistories(snapshot) {
   if (changed) await chrome.storage.local.set({ history: h });
 }
 
-/* ---------- 阈值提醒：≥bad 触发系统通知，同窗口 6 小时冷却 ---------- */
+/* ---------- 阈值提醒：≥bad 触发系统通知，同窗口 6 小时冷却；点击通知打开对应官方面板 ---------- */
 const NOTIFY_COOLDOWN_MS = 6 * 3600 * 1000;
+// 通知 id 内编码供应商 id（前缀 + 「prov.」段），onClicked 据此跳转官方面板
+const NOTIFY_ID_PREFIX = "aig-notify-";
 
 async function checkNotify(snapshot) {
   const items = [];
@@ -142,15 +155,16 @@ async function checkNotify(snapshot) {
   const { notifyCool } = await chrome.storage.local.get(["notifyCool"]);
   const cool = notifyCool && typeof notifyCool === "object" ? notifyCool : {};
   const now = Date.now();
+  let i = 0;
   for (const it of items) {
     if (cool[it.key] && now - cool[it.key] < NOTIFY_COOLDOWN_MS) continue;
     cool[it.key] = now;
     try {
-      await chrome.notifications.create({
+      await chrome.notifications.create(`${NOTIFY_ID_PREFIX}${it.key}-${now}-${i++}`, {
         type: "basic",
         iconUrl: chrome.runtime.getURL("icons/icon128.png"),
         title: it.title,
-        message: "额度即将耗尽，注意安排使用节奏。",
+        message: "额度即将耗尽，点击打开官方面板。",
       });
     } catch {
       // 通知失败不影响刷新与缓存
@@ -158,6 +172,14 @@ async function checkNotify(snapshot) {
   }
   await chrome.storage.local.set({ notifyCool: cool });
 }
+
+// 点击通知 → 打开对应供应商官方面板（chrome.tabs.create 无需额外权限）
+chrome.notifications.onClicked.addListener((notifId) => {
+  const m = typeof notifId === "string" ? /^aig-notify-([a-z]+)\./.exec(notifId) : null;
+  if (m && PROVIDER_MAP[m[1]]) {
+    chrome.tabs.create({ url: PROVIDER_MAP[m[1]].officialUrl }).catch(() => {});
+  }
+});
 
 /* ---------- 余额型供应商：按日账本，推导今日消耗 ---------- */
 // 每天首刷记录「今日起点余额」，之后 spentToday = 起点 - 当前；余额回升（充值）则重置起点。
