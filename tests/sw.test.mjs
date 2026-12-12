@@ -1,5 +1,5 @@
 // background/service-worker.js refresh() 集成测试：chrome 桩 + fetch 固定数据，
-// 验证快照结构、徽章顺序与阈值色、双供应商故障隔离。不发真实请求。
+// 验证快照结构、徽章顺序与阈值色、多供应商故障隔离。不发真实请求。
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 
@@ -79,6 +79,26 @@ const GO_OK = {
   },
 };
 
+const MM_OK = {
+  model_remains: [
+    {
+      model_name: "general",
+      current_interval_used_percent: "18%",
+      current_interval_total_percent: "100%",
+      current_interval_status: 1,
+      end_time: 1796731215319,
+      remains_time: 1553506,
+      current_weekly_used_percent: "34%",
+      current_weekly_total_percent: "100%",
+      current_weekly_status: 1,
+      weekly_end_time: 1797274352477,
+      weekly_remains_time: 544690664,
+    },
+  ],
+  base_resp: { status_code: 0, status_msg: "success" },
+};
+
+let mmMode = "ok"; // ok | auth_error
 let glmMode = "ok"; // ok | auth_error
 let goMode = "ok";
 let glmH5Pct = null; // 覆盖 5h 窗口百分比（通知阈值测试用）
@@ -102,6 +122,10 @@ globalThis.fetch = async (url) => {
   if (u.includes("deepseek.com")) {
     if (dsMode === "auth_error") return jsonResponse({ error: { message: "Invalid key" } }, 401);
     return jsonResponse({ is_available: true, balance_infos: [{ currency: "CNY", total_balance: "56.21", granted_balance: "6.21", topped_up_balance: "50.00" }] });
+  }
+  if (u.includes("minimax.cn")) {
+    if (mmMode === "auth_error") return jsonResponse({ base_resp: { status_code: 1016, status_msg: "invalid api key" } });
+    return jsonResponse(structuredClone(MM_OK));
   }
   throw new Error("unexpected url: " + u);
 };
@@ -284,6 +308,72 @@ test("阈值提醒：≥95% 触发通知，6 小时冷却内不重复", async ()
 
   glmH5Pct = null;
   store.notify = false;
+});
+
+test("MiniMax M Plan：快照结构、历史记录与徽章顺序", async () => {
+  mmMode = "ok";
+  store.providers = {
+    glm: { enabled: false, apiKey: "" },
+    go: { enabled: false, apiKey: "" },
+    deepseek: { enabled: false, apiKey: "" },
+    minimax: { enabled: true, apiKey: "mm-key" },
+  };
+  delete store.lastData;
+  badge.texts = []; badge.colors = [];
+
+  const resp = await send({ type: "refresh" });
+  assert.equal(resp.ok, true);
+  const mm = resp.data.providers.minimax;
+  assert.deepEqual(mm.windows.map((w) => w.key), ["h5", "weekly"]);
+  assert.equal(mm.windows[0].percent, 18); // "18%" → 18
+  assert.equal(mm.windows[1].percent, 34);
+  assert.deepEqual(resp.data.errors, []);
+
+  // 徽章：仅一家启用 → 不循环，直接显示 18%
+  assert.deepEqual(store.badgeItems.map((i) => i.pct), [18]);
+  assert.equal(badge.texts.at(-1), "18%");
+  assert.equal(badge.colors.at(-1), "#2E7D32"); // 18% → 绿
+  assert.ok(!alarms.includes("badge-cycle"));
+
+  // 历史按窗口记录百分比
+  assert.equal(store.history.minimax.h5.at(-1).p, 18);
+  assert.equal(store.history.minimax.weekly.at(-1).p, 34);
+});
+
+test("MiniMax M Plan：Key 失效走 stale 降级、不清空面板", async () => {
+  mmMode = "auth_error";
+  store.providers = {
+    glm: { enabled: false, apiKey: "" },
+    go: { enabled: false, apiKey: "" },
+    deepseek: { enabled: false, apiKey: "" },
+    minimax: { enabled: true, apiKey: "mm-key" },
+  };
+  // 预置上次成功快照
+  store.lastData = {
+    fetchedAt: 1757000000000,
+    providers: {
+      glm: null, go: null, deepseek: null,
+      minimax: {
+        windows: [{ key: "h5", name: "5 小时", percent: 18, endTs: 1796731215319, remainsMs: 1553506 }],
+        fetchedAt: 1757000000000,
+      },
+    },
+    errors: [],
+  };
+  store.history = {};
+  const resp = await send({ type: "refresh" });
+  // 仅一家启用且拉取失败 → 无任何本次成功项，reason 为 error（与既有口径一致）
+  assert.equal(resp.reason, "error");
+  assert.equal(resp.data.errors[0].provider, "minimax");
+  assert.equal(resp.data.errors[0].kind, "invalid_key");
+  const mm = resp.data.providers.minimax;
+  assert.equal(mm.stale, true);
+  assert.equal(mm.windows[0].percent, 18); // 保留上次成功数据
+  // stale 数据不写入当日历史
+  assert.equal(Object.keys(store.history.minimax || {}).length, 0);
+
+  mmMode = "ok";
+  delete store.lastData;
 });
 
 test("阈值提醒：stale 降级数据不触发通知", async () => {

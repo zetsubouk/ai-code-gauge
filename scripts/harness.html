@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 渲染验证用：注入同结构 DOM + chrome 桩 + 样例数据，验证 popup.js 双供应商渲染。
+<!-- 渲染验证用：注入同结构 DOM + chrome 桩 + 样例数据，验证 popup.js 多供应商渲染。
      body 结构必须与 popup/popup.html 保持同构（popup.js 依赖其中的元素 id），
      需通过 http 访问（模块相对导入）。 -->
 <html lang="zh-CN">
@@ -26,6 +26,16 @@
             { key: "weekly", name: "每周", percent: 27, limit: 30, resetsAt: new Date(NOW + 4 * 86400000).toISOString(), endTs: NOW + 4 * 86400000 },
             { key: "monthly", name: "每月", percent: 36, limit: 60, resetsAt: new Date(NOW + 4 * 86400000).toISOString(), endTs: NOW + 4 * 86400000 }
           ]
+        },
+        minimax: {
+          windows: [
+            { key: "h5", name: "5 小时", percent: 18, status: 1, endTs: NOW + 2 * 3600000, remainsMs: 2 * 3600000 },
+            { key: "weekly", name: "每周", percent: 34, status: 1, endTs: NOW + 3 * 86400000, remainsMs: 3 * 86400000 }
+          ]
+        },
+        deepseek: {
+          isAvailable: true, currency: "CNY", total: 56.21, granted: 6.21, toppedUp: 50.00,
+          spentToday: 3.79, dayStart: 60
         }
       },
       errors: []
@@ -33,7 +43,7 @@
     window.chrome = {
       storage: {
         local: {
-          get: async () => ({ apiKey: "", providers: { glm: { enabled: true, apiKey: "t", planExpiry: "2026-09-28" }, go: { enabled: true, apiKey: "t" } }, refreshMin: 10, lastData: SAMPLE, lastFetchAt: NOW }),
+          get: async () => ({ apiKey: "", providers: { glm: { enabled: true, apiKey: "t", planExpiry: "2026-09-28" }, go: { enabled: true, apiKey: "t" }, deepseek: { enabled: true, apiKey: "t" }, minimax: { enabled: true, apiKey: "t" } }, refreshMin: 10, lastData: SAMPLE, lastFetchAt: NOW }),
           set: async () => {}
         }
       },
@@ -149,6 +159,28 @@
             </div>
           </div>
         </div>
+
+        <div class="prov-block" data-prov="minimax">
+          <div class="prov-row">
+            <label class="prov-head">
+              <input type="checkbox" id="f-mm-on" />
+              <span class="prov-name"><b>MiniMax M Plan</b>（订阅额度 · minimax.cn）</span>
+            </label>
+            <div class="prov-move" data-prov="minimax">
+              <button type="button" class="move-btn" data-move="up" title="上移" aria-label="上移 MiniMax M Plan"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button>
+              <button type="button" class="move-btn" data-move="down" title="下移" aria-label="下移 MiniMax M Plan"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M19 12l-7 7-7-7"/></svg></button>
+            </div>
+          </div>
+          <div id="mm-fields" class="prov-fields">
+            <div class="field">
+              <span>订阅 Key（M Plan 套餐详情页获取，非按量计费 API Key）</span>
+              <div class="key-row">
+                <input id="f-mm-key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 MiniMax 订阅 Key" aria-label="MiniMax 订阅 Key" />
+                <button type="button" class="eye-btn" data-target="f-mm-key" title="显示 / 隐藏" aria-label="显示或隐藏 MiniMax 订阅 Key" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <label class="field">
@@ -238,6 +270,11 @@
         <div class="pane-title"><div class="pane-title-main"><i class="pdot ds"></i><span class="pname">DeepSeek</span><span id="ds-state" class="state-pill"></span><button id="btn-ds-open" class="link-btn" title="打开 DeepSeek 开放平台" aria-label="打开 DeepSeek 开放平台"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></button></div></div>
         <p id="ds-stale" class="stale-note" role="status" hidden></p>
         <div id="ds-cards" class="limits"></div>
+      </section>
+      <section id="pane-mm" class="pane" hidden>
+        <div class="pane-title"><div class="pane-title-main"><i class="pdot mm"></i><span class="pname">MiniMax M Plan</span><button id="btn-mm-open" class="link-btn" title="打开 MiniMax 用量明细" aria-label="打开 MiniMax 用量明细"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></button></div></div>
+        <p id="mm-stale" class="stale-note" role="status" hidden></p>
+        <div id="mm-limits" class="limits"></div>
       </section>
     </div>
 

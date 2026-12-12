@@ -153,6 +153,7 @@ body.wide .panes { grid-template-columns: 1fr 1fr; }
 .pdot.glm { background: var(--accent-2); }
 .pdot.go { background: #4f8cff; }
 .pdot.ds { background: #4d6bfe; }
+.pdot.mm { background: #f5455c; }
 /* 余额型面板标题行的可用状态药丸 */
 .state-pill {
   flex: none; padding: 1px 7px; border-radius: 999px;

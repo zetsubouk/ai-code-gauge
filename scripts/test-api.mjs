@@ -1,5 +1,5 @@
 // 用真实密钥跑通线上链路（Node 18+），验证契约与解析逻辑。带断言：任一失败退出码非 0。
-// 用法：BIGMODEL_KEY=<glm key> GO_KEY=<opencode go key> DS_KEY=<deepseek key> node scripts/test-api.mjs
+// 用法：BIGMODEL_KEY=<glm key> GO_KEY=<opencode go key> DS_KEY=<deepseek key> MM_KEY=<minimax 订阅 key> node scripts/test-api.mjs
 // 缺 key 的供应商自动跳过；所有 key 都缺时退出码 2。
 // 注：24h 模型/工具用量接口自 v1.1.0 起不再被扩展调用，故不在冒烟范围内。
 import assert from "node:assert/strict";
@@ -7,13 +7,15 @@ import { fetchQuotaLimit } from "../shared/api.js";
 import { LEVEL_NAMES, describeLimit } from "../shared/constants.js";
 import { fetchGoUsage, GO_WINDOW_LIMITS } from "../shared/go.js";
 import { fetchBalance } from "../shared/deepseek.js";
+import { fetchTokenPlanUsage } from "../shared/minimax.js";
 import { fmtTime, pctColor } from "../shared/format.js";
 
 const glmKey = process.env.BIGMODEL_KEY;
 const goKey = process.env.GO_KEY;
 const dsKey = process.env.DS_KEY;
-if (!glmKey && !goKey && !dsKey) {
-  console.error("缺少 BIGMODEL_KEY / GO_KEY / DS_KEY 环境变量");
+const mmKey = process.env.MM_KEY;
+if (!glmKey && !goKey && !dsKey && !mmKey) {
+  console.error("缺少 BIGMODEL_KEY / GO_KEY / DS_KEY / MM_KEY 环境变量");
   process.exit(2);
 }
 
@@ -82,6 +84,24 @@ if (dsKey) {
   }
 } else {
   console.log("=== DeepSeek 跳过（未设 DS_KEY） ===");
+}
+
+if (mmKey) {
+  console.log("=== MiniMax M Plan fetchTokenPlanUsage ===");
+  try {
+    const data = await fetchTokenPlanUsage(mmKey);
+    assert.ok(Array.isArray(data.windows), "windows 应为数组");
+    for (const w of data.windows) {
+      console.log(`  - ${w.name} | ${w.percent}% | reset=${w.endTs ? fmtTime(w.endTs) : "—"}`);
+      assert.ok(w.percent >= 0 && w.percent <= 100, `percent 越界: ${w.percent}`);
+    }
+    assert.ok(data.windows.length > 0, "应至少有一个额度窗口");
+  } catch (e) {
+    failures++;
+    console.error("MiniMax M Plan 冒烟失败:", e.kind || "", e.message);
+  }
+} else {
+  console.log("=== MiniMax M Plan 跳过（未设 MM_KEY） ===");
 }
 
 console.log(failures ? `=== done，${failures} 项失败 ===` : "=== done，全部通过 ===");

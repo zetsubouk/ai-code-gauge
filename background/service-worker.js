@@ -1,4 +1,4 @@
-// 背景 service worker：定时拉取各供应商官方接口、更新徽章（双供应商可配置循环切换）、缓存数据供弹窗读取。
+// 背景 service worker：定时拉取各供应商官方接口、更新徽章（多供应商可配置循环切换）、缓存数据供弹窗读取。
 // 供应商差异全部收敛在 shared/providers.js 注册表，这里只保留通用的刷新/降级/历史/提醒循环。
 // 密钥只存本机 chrome.storage.local，仅用于向各供应商官方接口鉴权。
 
@@ -8,7 +8,7 @@ import { upsertDay } from "../shared/history.js";
 
 const DEFAULTS = {
   refreshMin: 10,
-  badgeCycleSec: 10, // 双供应商图标百分比循环间隔（秒）
+  badgeCycleSec: 10, // 多供应商图标百分比循环间隔（秒）
   lastData: null,
   lastFetchAt: 0,
 };
@@ -276,7 +276,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return sendResponse(await refresh());
         case "getData": {
           const got = await chrome.storage.local.get(["lastData", "lastFetchAt", "providers", "badgeCycleSec"]);
-          return sendResponse({ data: got.lastData || null, fetchedAt: got.lastFetchAt || 0, providers: got.providers || null, badgeCycleSec: got.badgeCycleSec || null });
+          return sendResponse({ data: got.lastData || null, fetchedAt: got.lastFetchAt || 0, providers: got.providers || null, badgeCycleSec: got.badgeCycleSec ?? null }); // 0 = 不循环，不能被 || 还原为 null
         }
         case "settingsChanged":
           await ensureAlarm();

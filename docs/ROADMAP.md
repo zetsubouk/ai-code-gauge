@@ -25,7 +25,8 @@
 ## 已知取舍（暂不动）
 
 - 弹窗宽度与列数假设固化在 CSS（单栏 360px / 多家 560px 双列 / 三家时排序末位跨双列）；
-  数据层已由 `shared/providers.js` 注册表就绪，引入第四家及以上时需再扩展列数自适应。
+  数据层已由 `shared/providers.js` 注册表就绪。四家同时呈现为完整 2×2（对照 `design/provider-4pane-layout-demo.html`）；
+  第五家及以上仍为 2×N，需再扩展列数自适应与面板滚动上限。
 - `scripts/harness.html` 是 popup.html 的手工副本，存在漂移风险；
   长期可考虑在单测中以 DOM 解析方式直接校验 popup.html 结构。
 - 用量历史由后台闹钟（`chrome.alarms` 唤醒 service worker）与弹窗刷新共同记录：

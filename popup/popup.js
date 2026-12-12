@@ -14,16 +14,17 @@ const els = {
   glmOn: $("f-glm-on"), glmKey: $("f-glm-key"), glmExpiry: $("f-glm-expiry"),
   goOn: $("f-go-on"), goKey: $("f-go-key"),
   dsOn: $("f-ds-on"), dsKey: $("f-ds-key"),
+  mmOn: $("f-mm-on"), mmKey: $("f-mm-key"),
   fRefresh: $("f-refresh"), fCycle: $("f-cycle"), fNotify: $("f-notify"), btnSave: $("btn-save"), setupMsg: $("setup-msg"),
   btnExport: $("btn-export"), btnImport: $("btn-import"), fImport: $("f-import"), fExportKeys: $("f-export-keys"),
   planBadge: $("plan-badge"), planExpiry: $("plan-expiry"), goExpiry: $("go-expiry"), lastUpdated: $("last-updated"),
   statusBar: $("status-bar"), planErr: $("plan-err"),
-  panes: $("panes"), paneGlm: $("pane-glm"), paneGo: $("pane-go"), paneDs: $("pane-ds"),
-  glmStale: $("glm-stale"), goStale: $("go-stale"), dsStale: $("ds-stale"),
-  limits: $("limits"), mcp: $("mcp-wrap"), goLimits: $("go-limits"),
+  panes: $("panes"), paneGlm: $("pane-glm"), paneGo: $("pane-go"), paneDs: $("pane-ds"), paneMm: $("pane-mm"),
+  glmStale: $("glm-stale"), goStale: $("go-stale"), dsStale: $("ds-stale"), mmStale: $("mm-stale"),
+  limits: $("limits"), mcp: $("mcp-wrap"), goLimits: $("go-limits"), mmLimits: $("mm-limits"),
   dsCards: $("ds-cards"), dsState: $("ds-state"),
   btnSettings: $("btn-settings"), btnRefresh: $("btn-refresh"), btnBack: $("btn-back"),
-  glmOpen: $("btn-glm-open"), goOpen: $("btn-go-open"), dsOpen: $("btn-ds-open"),
+  glmOpen: $("btn-glm-open"), goOpen: $("btn-go-open"), dsOpen: $("btn-ds-open"), mmOpen: $("btn-mm-open"),
   footRefresh: $("foot-refresh"),
 };
 
@@ -132,7 +133,10 @@ function buildCard({ name, pct, value = null, money = false, metaSegs, resetText
 
   const el = document.createElement("div");
   el.className = "limit";
-  el.append(top, track, meta, reset);
+  el.append(top, track);
+  // 用量行无可展示内容时不追加，避免留下空行
+  if (metaSegs.length) el.append(meta);
+  el.append(reset);
 
   // 近 N 日趋势文字行（与重置行同构；无数据时整行隐藏）；money 模式按金额渲染（数值单位为分）
   if (trend) {
@@ -189,6 +193,18 @@ function goBar(w, trend) {
   const pct = clampPct(w.percent);
   // Go 接口仅返回百分比，用量行展示已知档位的参考限额
   const metaSegs = w.limit ? [metaSeg("参考限额 ", `$${w.limit}`)] : [];
+  const resetText = w.endTs
+    ? `${fmtRemain(w.endTs - Date.now())}后重置`
+    : "";
+  return buildCard({ name: w.name, pct, metaSegs, resetText, trend: describeTrend(trend) });
+}
+
+/* ---------- MiniMax M Plan 额度卡片（百分比型，同 Go 卡片结构） ---------- */
+// M Plan 接口只给已用百分比、无绝对额度值，故不展示参考限额；
+// 官方 status=2 表示该窗口额度已用尽，作为客观信号显式提示
+function mmBar(w, trend) {
+  const pct = clampPct(w.percent);
+  const metaSegs = w.status === 2 ? [metaSeg("状态 ", "额度已用尽")] : [];
   const resetText = w.endTs
     ? `${fmtRemain(w.endTs - Date.now())}后重置`
     : "";
@@ -290,25 +306,28 @@ function render(payload, history, order) {
     els.limits.innerHTML = `<div class="empty">暂无数据，正在刷新…</div>`;
     els.goLimits.innerHTML = "";
     els.dsCards.innerHTML = "";
+    els.mmLimits.innerHTML = "";
     return;
   }
   const prov = payload.providers || {};
   const glm = prov.glm;
   const go = prov.go;
   const ds = prov.deepseek;
-  // 判定"是否启用/有数据呈现"：glm 启用且非仅 error 占位；go/ds 启用且有数据
+  const mm = prov.minimax;
+  // 判定"是否启用/有数据呈现"：glm 启用且非仅 error 占位；go/ds/mm 启用且有数据
   const glmShown = !!(glm && !(glm.error && !glm.limits));
   const goShown = !!(go && !go.error);
   const dsShown = !!(ds && !ds.error);
+  const mmShown = !!(mm && !mm.error);
 
   // 面板按用户配置顺序排列（grid order）；宽度随呈现数量自适应（1 家窄栏 / ≥2 家双栏）
-  const paneById = { glm: els.paneGlm, go: els.paneGo, deepseek: els.paneDs };
+  const paneById = { glm: els.paneGlm, go: els.paneGo, deepseek: els.paneDs, minimax: els.paneMm };
   const ordered = orderedProviders(order);
   ordered.forEach((p, i) => {
     const pane = paneById[p.id];
     if (pane) pane.style.order = i;
   });
-  const shownById = { glm: glmShown, go: goShown, deepseek: dsShown };
+  const shownById = { glm: glmShown, go: goShown, deepseek: dsShown, minimax: mmShown };
   const shownIds = ordered.map((p) => p.id).filter((id) => shownById[id]);
   const shownCount = shownIds.length;
   document.body.classList.toggle("wide", shownCount >= 2);
@@ -351,6 +370,7 @@ function render(payload, history, order) {
   if (glmShown && Number(glm.fetchedAt)) times.push(Number(glm.fetchedAt));
   if (goShown && Number(go.fetchedAt)) times.push(Number(go.fetchedAt));
   if (dsShown && Number(ds.fetchedAt)) times.push(Number(ds.fetchedAt));
+  if (mmShown && Number(mm.fetchedAt)) times.push(Number(mm.fetchedAt));
   const shownAt = times.length ? Math.max(...times) : payload.fetchedAt;
   els.lastUpdated.textContent = shownAt ? fmtTime(shownAt) + " 更新" : "";
 
@@ -372,6 +392,7 @@ function render(payload, history, order) {
   setStaleNote(els.glmStale, glmShown ? glm : null);
   setStaleNote(els.goStale, goShown ? go : null);
   setStaleNote(els.dsStale, dsShown ? ds : null);
+  setStaleNote(els.mmStale, mmShown ? mm : null);
 
   // GLM 栏
   els.paneGlm.hidden = !glmShown;
@@ -413,6 +434,19 @@ function render(payload, history, order) {
   // DeepSeek 栏
   els.paneDs.hidden = !dsShown;
   if (dsShown) renderDs(ds, (history && history.deepseek) || {});
+
+  // MiniMax M Plan 栏（百分比型窗口，同 Go 卡片结构）
+  els.paneMm.hidden = !mmShown;
+  if (mmShown) {
+    const windows = (mm && mm.windows) || [];
+    const histMm = (history && history.minimax) || {};
+    els.mmLimits.innerHTML = "";
+    if (!windows.length) {
+      els.mmLimits.innerHTML = `<div class="empty">MiniMax M Plan 无用量数据。</div>`;
+    } else {
+      windows.forEach((w) => els.mmLimits.appendChild(mmBar(w, lastDays(histMm[w.key]))));
+    }
+  }
 }
 
 /* ---------- 动作 ---------- */
@@ -445,6 +479,7 @@ function syncFieldsVisibility() {
   els.glmKey.closest(".prov-fields").hidden = !els.glmOn.checked;
   els.goKey.closest(".prov-fields").hidden = !els.goOn.checked;
   els.dsKey.closest(".prov-fields").hidden = !els.dsOn.checked;
+  els.mmKey.closest(".prov-fields").hidden = !els.mmOn.checked;
 }
 
 // 设置列表按 providerOrder 排列（移动按钮以此为数据源）
@@ -469,13 +504,15 @@ async function moveProvider(id, dir) {
 
 function fillSettings(got) {
   const prov = got.providers || {};
-  const glm = prov.glm || {}, go = prov.go || {}, ds = prov.deepseek || {};
+  const glm = prov.glm || {}, go = prov.go || {}, ds = prov.deepseek || {}, mm = prov.minimax || {};
   els.glmOn.checked = glm.enabled !== false;
   els.glmKey.value = glm.apiKey || ""; els.glmExpiry.value = glm.planExpiry || "";
   els.goOn.checked = go.enabled === true;
   els.goKey.value = go.apiKey || "";
   els.dsOn.checked = ds.enabled === true;
   els.dsKey.value = ds.apiKey || "";
+  els.mmOn.checked = mm.enabled === true;
+  els.mmKey.value = mm.apiKey || "";
   syncFieldsVisibility();
   els.fRefresh.value = String(got.refreshMin || 10);
   const cyc = Number(got.badgeCycleSec);
@@ -503,6 +540,7 @@ async function init() {
 els.glmOn.addEventListener("change", syncFieldsVisibility);
 els.goOn.addEventListener("change", syncFieldsVisibility);
 els.dsOn.addEventListener("change", syncFieldsVisibility);
+els.mmOn.addEventListener("change", syncFieldsVisibility);
 els.btnRefresh.addEventListener("click", doRefresh);
 els.btnSettings.addEventListener("click", showSetup);
 els.btnBack.addEventListener("click", async () => {
@@ -529,6 +567,7 @@ els.setup.addEventListener("click", (e) => {
 els.glmOpen.addEventListener("click", () => chrome.tabs.create({ url: PROVIDER_MAP.glm.officialUrl }));
 els.goOpen.addEventListener("click", () => chrome.tabs.create({ url: PROVIDER_MAP.go.officialUrl }));
 els.dsOpen.addEventListener("click", () => chrome.tabs.create({ url: PROVIDER_MAP.deepseek.officialUrl }));
+els.mmOpen.addEventListener("click", () => chrome.tabs.create({ url: PROVIDER_MAP.minimax.officialUrl }));
 els.provList.addEventListener("click", (e) => {
   const btn = e.target.closest(".move-btn");
   if (!btn) return;
@@ -547,12 +586,13 @@ els.btnSave.addEventListener("click", async () => {
     },
     go: { enabled: els.goOn.checked, apiKey: els.goKey.value.trim() },
     deepseek: { enabled: els.dsOn.checked, apiKey: els.dsKey.value.trim() },
+    minimax: { enabled: els.mmOn.checked, apiKey: els.mmKey.value.trim() },
   };
   // 校验：开启的供应商必须有 key
   const missing = Object.entries(providers)
     .filter(([, p]) => p.enabled && !p.apiKey)
-    .map(([id]) => PROVIDER_MAP[id].name);
-  if (missing.length) { show("请补充必填项：\n· " + missing.map((n) => `${n} 未填 API Key`).join("\n· "), false); return; }
+    .map(([id]) => ({ name: PROVIDER_MAP[id].name, key: PROVIDER_MAP[id].keyLabel || "API Key" }));
+  if (missing.length) { show("请补充必填项：\n· " + missing.map((m) => `${m.name} 未填 ${m.key}`).join("\n· "), false); return; }
   if (providers.glm.planExpiry && !/^\d{4}-\d{2}-\d{2}$/.test(providers.glm.planExpiry)) {
     show("GLM 到期日期格式应为 YYYY-MM-DD。", false); return;
   }
@@ -611,6 +651,10 @@ async function doExport() {
             enabled: prov.deepseek?.enabled === true,
             apiKey: includeKeys ? (prov.deepseek?.apiKey || "") : "",
           },
+          minimax: {
+            enabled: prov.minimax?.enabled === true,
+            apiKey: includeKeys ? (prov.minimax?.apiKey || "") : "",
+          },
         },
         providerOrder: await getOrder(),
         refreshMin: got.refreshMin || 10,
@@ -657,6 +701,10 @@ async function doImport() {
       deepseek: {
         enabled: s.providers.deepseek.enabled,
         apiKey: s.providers.deepseek.apiKey || (cur.deepseek && cur.deepseek.apiKey) || "",
+      },
+      minimax: {
+        enabled: s.providers.minimax.enabled,
+        apiKey: s.providers.minimax.apiKey || (cur.minimax && cur.minimax.apiKey) || "",
       },
     };
     await chrome.storage.local.set({

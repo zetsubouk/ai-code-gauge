@@ -6,6 +6,7 @@
 //   officialUrl    「打开官方面板」跳转目标
 //   mode           plan = 时间窗/套餐额度型；balance = 余额型（消耗由后台按日推导）
 //   defaults       设置缺省值（含初始 enabled）
+//   keyLabel       该供应商密钥的官方称呼（API Key / 订阅 Key），用于设置页缺项提示
 //   fetchUsage     拉取并整形为面板消费的数据结构；抛错由后台统一降级
 //   headlinePct    徽章头条百分比（与面板口径同源）；无可用窗口返回 null
 //   hasUsage       拉取失败时判断上次成功数据是否可降级复用
@@ -18,6 +19,7 @@ import { fetchQuotaLimit } from "./api.js";
 import { LEVEL_NAMES, describeLimit, classifyWindow, headlineLimit, THRESHOLDS } from "./constants.js";
 import { fetchBalance } from "./deepseek.js";
 import { fetchGoUsage } from "./go.js";
+import { fetchTokenPlanUsage } from "./minimax.js";
 import { clampPct } from "./format.js";
 
 // GLM：限定 h5/weekly 两个窗口参与历史与提醒（与面板展示口径一致）
@@ -31,6 +33,7 @@ export const PROVIDERS = [
     name: "智谱 GLM",
     officialUrl: "https://open.bigmodel.cn/",
     mode: "plan",
+    keyLabel: "API Key",
     defaults: { enabled: true, apiKey: "", planExpiry: "" },
 
     async fetchUsage(cfg) {
@@ -89,6 +92,7 @@ export const PROVIDERS = [
     name: "OpenCode Go",
     officialUrl: "https://opencode.ai/",
     mode: "plan",
+    keyLabel: "API Key",
     defaults: { enabled: false, apiKey: "" },
 
     fetchUsage(cfg) {
@@ -131,6 +135,7 @@ export const PROVIDERS = [
     name: "DeepSeek",
     officialUrl: "https://platform.deepseek.com/",
     mode: "balance",
+    keyLabel: "API Key",
     defaults: { enabled: false, apiKey: "" },
 
     fetchUsage(cfg) {
@@ -164,6 +169,52 @@ export const PROVIDERS = [
       return data && data.isAvailable === false
         ? [{ key: "balance", title: "账户余额不足，API 调用可能失败" }]
         : [];
+    },
+  },
+  {
+    id: "minimax",
+    name: "MiniMax M Plan",
+    officialUrl: "https://platform.minimax.cn/console/usage",
+    mode: "plan",
+    keyLabel: "订阅 Key",
+    defaults: { enabled: false, apiKey: "" },
+
+    fetchUsage(cfg) {
+      return fetchTokenPlanUsage(cfg.apiKey);
+    },
+
+    // 徽章优先 5 小时窗口、回退每周：Scale 档无 5 小时窗口（status=3）时自动落到周窗口
+    headlinePct(data) {
+      const windows = (data && data.windows) || [];
+      const win = windows.find((w) => w.key === "h5") || windows.find((w) => w.key === "weekly");
+      if (!win) return null;
+      const p = Number(win.percent);
+      return Number.isNaN(p) ? null : clampPct(p);
+    },
+
+    hasUsage(prev) {
+      return !!(prev && !prev.error && Array.isArray(prev.windows) && prev.windows.length);
+    },
+    emptyData(_cfg, err) {
+      return { error: true, message: (err && err.message) || String(err) };
+    },
+    applyConfig(prev) {
+      return prev;
+    },
+
+    historyEntries(data) {
+      return Array.isArray(data && data.windows)
+        ? data.windows.map((w) => ({ key: w.key, pct: w.percent }))
+        : [];
+    },
+    notifyItems(data) {
+      const items = [];
+      for (const w of Array.isArray(data && data.windows) ? data.windows : []) {
+        if (Number(w.percent) >= THRESHOLDS.bad) {
+          items.push({ key: w.key, title: `${w.name}额度已用 ${Math.round(Number(w.percent))}%` });
+        }
+      }
+      return items;
     },
   },
 ];

@@ -13,7 +13,8 @@
 2. 勾选「GLM（智谱中国大陆版）」，到 [bigmodel.cn](https://open.bigmodel.cn/) -> 后台 -> API Keys，复制你的 API Key 粘贴进去。
    （同一密钥即你在 Claude Code / ZCode 等工具中配置 GLM Coding Plan 用的那个。）
 3. 如需同时监控 OpenCode Go，勾选后填入 opencode.ai 的 API Key。
-4. 选择自动刷新间隔（默认 10 分钟），点**「保存并查询」**。
+4. 如需同时监控 MiniMax M Plan，勾选后填入**套餐详情页**的**订阅 Key**（形如 `sk-cp-…`，与按量计费 API Key 不通用）。
+5. 选择自动刷新间隔（默认 10 分钟），点**「保存并查询」**。
 5. 面板随即分栏展示：GLM 为 5 小时/每周额度（及账号存在时的 MCP 次数），OpenCode Go 为 5 小时/每周/每月三条窗口用量；工具栏徽章实时显示 5 小时占比。
 
 > 密钥只存本机 `chrome.storage.local`，只发给对应供应商官方接口（`open.bigmodel.cn` / `opencode.ai`）；不会上传任何第三方。
@@ -43,7 +44,7 @@ npm run build        # 在项目根目录执行，生成 dist/ai-code-gauge-vX.Y
 
 ```bash
 npm test            # 单元测试（Node 18+ 内置 test runner，零依赖）
-npm run test:api    # 线上接口冒烟：BIGMODEL_KEY=<glm key> GO_KEY=<go key> node scripts/test-api.mjs
+npm run test:api    # 线上接口冒烟：BIGMODEL_KEY=<glm key> GO_KEY=<go key> DS_KEY=<deepseek key> MM_KEY=<minimax 订阅 key> node scripts/test-api.mjs
 npm run icons       # 重新生成图标（需 Python 3 + Pillow：pip install pillow）
 npm run build       # 打包 zip
 ```
