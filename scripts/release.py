@@ -41,7 +41,9 @@ def fail(msg):
 
 def run(cmd):
     # 统一走 shell：npm 在 Windows 上是 npm.cmd，无法直接 exec
+    # 显式指定 utf-8：Windows 默认 GBK 解码会因中文测试输出抛 UnicodeDecodeError
     return subprocess.run(cmd, cwd=ROOT, shell=True, text=True,
+                          encoding="utf-8", errors="replace",
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
