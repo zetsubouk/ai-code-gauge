@@ -3,7 +3,7 @@
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)。
 
-## [未发布]
+## [1.7.0] - 2026-12-12
 
 ### Added
 - **MiniMax M Plan 供应商（订阅额度型）**：接入官方 `GET https://api.minimax.cn/backend/account/token_plan/remains_percent` 接口（Bearer 订阅 Key），面板新增 MiniMax 栏——5 小时窗口与周窗口的已用百分比与重置倒计时；Scale 档无 5 小时限额时（`status=3`）自动只展示周窗口、徽章同步回退到周窗口。接口鉴权失败同样返回 HTTP 200，错误按 `base_resp.status_code` 分类（1016/1003/1004 → `invalid_key`，设置页红字提示）；百分比字段为字符串（`"8%"`）需剥离百分号后转数字。需填 **M Plan 订阅 Key**（与按量计费 API Key 不通用）。注册表接入，`background/service-worker.js` 零改动；设置页新增勾选与 Key 输入、供应商 ↑↓ 排序、面板色点，配置导出/导入携带该项，`manifest.json` 增加 `api.minimax.cn` 主机权限，冒烟脚本支持 `MM_KEY`，单元测试扩展到 81 项。
